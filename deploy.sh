@@ -5,5 +5,5 @@ rsync --dry-run -avhu --exclude .git/ --exclude .gitignore --exclude LICENSE --e
 sudo chown -R www-data:www-data ../../html/shed-earth/
 
 # set permissions
-find ./../html/shed-earth/ -type d -exec chmod 750 {} +
-find ./../html/shed-earth/ -type f -exec chmod 640 {} +
+find ../../html/shed-earth/ -type d -exec chmod 750 {} +
+find ../../html/shed-earth/ -type f -exec chmod 640 {} +
