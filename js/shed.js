@@ -28,84 +28,158 @@ function loadDemoValues(){
 	regionSelect(0);
 }
 
+// Valid range for Schmidt hammer R-values (and calibration values)
+const R_MIN = 0;
+const R_MAX = 100;
+
+// Minimum number of R-values per sample (MAD is meaningless for a single value)
+const MIN_R_VALUES = 2;
+
+// Maximum number of errors to list in a single alert
+const MAX_ERRORS_SHOWN = 10;
+
+// Approximate extent of each calibration curve (index matches the 'region' select values)
+const REGION_BOUNDS = [
+	{ name: 'British Isles', minLat: 49.0, maxLat: 61.5, minLng: -11.0, maxLng: 2.5 },
+	{ name: 'Pyrenees', minLat: 41.5, maxLat: 43.5, minLng: -2.5, maxLng: 3.5 },
+];
+
+/**
+ * Validate a single numeric form field, pushing any problems onto the errors array
+ */
+function validateNumericField(id, label, errors){
+	const raw = document.getElementById(id).value.trim();
+	if (raw === "") {
+		errors.push(`Please enter a value into the ${label} box`);
+		return;
+	}
+	const value = parseNumber(raw);
+	if (isNaN(value)) {
+		errors.push(`The ${label} must be a number (found "${raw}")`);
+	} else if (value <= R_MIN || value > R_MAX) {
+		errors.push(`The ${label} must be an R-value greater than ${R_MIN} and no more than ${R_MAX} (found ${raw})`);
+	}
+}
+
 /**
  * Verify form values before submitting for calculation
+ *  - collects all problems and reports them together, rather than one at a time
  */
 function validateForm(){
 
+	const errors = [];
+	const rows = splitInputRows(document.getElementById('tabdata').value);
+
 	//verify that there is some data
-	if (document.getElementById('tabdata').value == "") {
+	if (rows.length === 0) {
 		alert("Please paste some data into the R Values box");
 		return false;
 	}
 
-	//get the number of columns and rows in the R-values data
-	var cols = document.getElementById('tabdata').value.split(/\r?\n/)[0].split('\t').length
-	var rows = document.getElementById('tabdata').value.split(/\r?\n/).length
-
-	//verify that there are at least 4 columns
-	if(cols < 5) {
-		alert(["You need at least 4 tab-separated columns in the R Values box\nAt the moment I can see",rows.toString(),"rows and",cols.toString(),"columns"].join(' '));
+	//detect a pasted header row (e.g. "Name	Lat	Lng	R1	R2...")
+	if (rows[0].length >= 3 && isNaN(parseNumber(rows[0][1])) && isNaN(parseNumber(rows[0][2]))) {
+		alert(`The first row of the R Values box looks like a header row ("${rows[0].slice(0, 3).join(', ')}...").\n\nPlease remove it so that the first row is your first sample.`);
 		return false;
 	}
 
-	//verify that it all columns but the first are numeric
-	for(var i = 0; i < rows; i++){
+	//verify each row of the R-values data
+	rows.forEach((cells, i) => {
 
-		//extract the rows
-		rowData = document.getElementById('tabdata').value.split(/\r?\n/);
+		const shortName = cells[0].length > 20 ? cells[0].slice(0, 20) + '...' : cells[0];
+		const rowLabel = `Row ${i + 1}` + (shortName ? ` (${shortName})` : '');
 
-		//loop through columns: skip the first row as this CAN be a string
-		for(var j = 1; j < cols; j++){
-
-			// extract the columns from the current row
-			colData = rowData[i].split('\t');
-
-			if(colData.length == cols){
-
-				//verify numeric
-				if(isNaN(colData[j])){
-					alert(["R-values need to be numeric\nNon-numeric value found at row", i+1, "column", j+1].join(' '));
-					return false;
-				}
-			} else {
-				alert(["Warning: row", i, "has", colData.length, "columns, expected", cols].join(" "));
-				return false;
+		//verify that there are enough columns
+		if (cells.length < 3 + MIN_R_VALUES) {
+			let msg = `${rowLabel}: expected a name, latitude, longitude and at least ${MIN_R_VALUES} R-values, but found ${cells.length} column${cells.length === 1 ? '' : 's'}`;
+			if (cells.length === 1) {
+				msg += ". Check that the data are tab-separated (copying directly from a spreadsheet will do this)";
 			}
+			errors.push(msg);
+			return;
+		}
+
+		//verify the sample name
+		if (cells[0] === '') {
+			errors.push(`${rowLabel}: the sample name (first column) is missing`);
+		}
+
+		//verify latitude and longitude
+		const lat = parseNumber(cells[1]);
+		const lng = parseNumber(cells[2]);
+		if (isNaN(lat)) {
+			errors.push(`${rowLabel}: latitude "${cells[1]}" is not a number`);
+		} else if (lat < -90 || lat > 90) {
+			errors.push(`${rowLabel}: latitude ${cells[1]} is outside the range -90 to 90 (are latitude and longitude the wrong way round?)`);
+		}
+		if (isNaN(lng)) {
+			errors.push(`${rowLabel}: longitude "${cells[2]}" is not a number`);
+		} else if (lng < -180 || lng > 180) {
+			errors.push(`${rowLabel}: longitude ${cells[2]} is outside the range -180 to 180`);
+		}
+
+		//verify R-values
+		for (let j = 3; j < cells.length; j++) {
+			const where = `${rowLabel}, column ${j + 1}`;
+			if (cells[j] === '') {
+				errors.push(`${where}: empty cell - please remove gaps between R-values`);
+				continue;
+			}
+			const r = parseNumber(cells[j]);
+			if (isNaN(r)) {
+				errors.push(`${where}: R-value "${cells[j]}" is not a number`);
+			} else if (r <= R_MIN || r > R_MAX) {
+				errors.push(`${where}: R-value ${cells[j]} is outside the valid range (greater than ${R_MIN} and no more than ${R_MAX})`);
+			}
+		}
+	});
+
+	//verify calibration values
+	validateNumericField('before', 'Pre-Calibration Value', errors);
+	validateNumericField('after', 'Post-Calibration Value', errors);
+	validateNumericField('boulder_r', 'User Mean R Value for selected boulder', errors);
+
+	//report all errors together
+	if (errors.length > 0) {
+		let msg = `Please fix the following problem${errors.length === 1 ? '' : 's'}:\n\n- ` + errors.slice(0, MAX_ERRORS_SHOWN).join('\n- ');
+		if (errors.length > MAX_ERRORS_SHOWN) {
+			msg += `\n\n...and ${errors.length - MAX_ERRORS_SHOWN} more.`;
+		}
+		alert(msg);
+		return false;
+	}
+	return true;
+}
+
+/**
+ * Check the results for things that are valid but suspicious, returning a list of warnings
+ */
+function getWarnings(outputs, region){
+
+	const warnings = [];
+
+	//samples outside the extent of the selected calibration curve
+	const b = REGION_BOUNDS[region];
+	if (b) {
+		const outside = outputs.filter(o => o.lat < b.minLat || o.lat > b.maxLat || o.lng < b.minLng || o.lng > b.maxLng);
+		if (outside.length > 0) {
+			warnings.push(`${outside.length} sample${outside.length === 1 ? ' lies' : 's lie'} outside the ${b.name}, but the ${b.name} calibration curve is selected (${outside.slice(0, 5).map(o => o.name).join(', ')}${outside.length > 5 ? ', ...' : ''}). Check the region and that latitude and longitude are not the wrong way round.`);
 		}
 	}
 
-	//verify that there is some data
-	if (document.getElementById('before').value == "") {
-		alert("Please enter some data into the Pre-Calibration Value box");
-		return false;
+	//R-values beyond the range of the calibration curve give negative (or invalid) ages
+	const invalid = outputs.filter(o => !isFinite(o.age) || o.age < 0);
+	if (invalid.length > 0) {
+		warnings.push(`${invalid.length} sample${invalid.length === 1 ? ' has' : 's have'} a mean R-value beyond the range of the calibration curve, giving a negative or invalid age (${invalid.slice(0, 5).map(o => o.name).join(', ')}${invalid.length > 5 ? ', ...' : ''}).`);
 	}
-	//verify that it is numeric
-	if (isNaN(document.getElementById('before').value)) {
-		alert("The Pre-Calibration Value must be numeric");
-		return false;
+
+	//duplicate sample names make results hard to interpret
+	const seen = new Set(), dupes = new Set();
+	outputs.forEach(o => seen.has(o.name) ? dupes.add(o.name) : seen.add(o.name));
+	if (dupes.size > 0) {
+		warnings.push(`Some sample names are used more than once (${[...dupes].slice(0, 5).join(', ')}${dupes.size > 5 ? ', ...' : ''}).`);
 	}
-	//verify that there is some data
-	if (document.getElementById('after').value == "") {
-		alert("Please enter some data into the Post-Calibration Value box");
-		return false;
-	}
-	//verify that it is numeric
-	if (isNaN(document.getElementById('after').value)) {
-		alert("The Post-Calibration Value must be numeric");
-		return false;
-	}
-	//verify that there is some data
-	if (document.getElementById('boulder_r').value == "") {
-		alert("please enter some data into the Mean R Value (Boulder) box");
-		return false;
-	}
-	//verify that it is numeric
-	if (isNaN(document.getElementById('boulder_r').value)) {
-		alert("The Mean R Value (Boulder) must be numeric");
-		return false;
-	};
-	return true;
+
+	return warnings;
 }
 
 
@@ -162,9 +236,9 @@ function calc() {
 	// extract data from the web page
 	const region = parseInt(document.getElementById('region').value); 			// region
 	const prodrate = parseInt(document.getElementById('prodrate').value); 		// production rate
-	const before = parseFloat(document.getElementById('before').value); 		// R before sampling
-	const after = parseFloat(document.getElementById('after').value); 			// R after sampling
-	const boulderR = parseFloat(document.getElementById('boulder_r').value); 	// mean R for boulder
+	const before = parseNumber(document.getElementById('before').value); 		// R before sampling
+	const after = parseNumber(document.getElementById('after').value); 			// R after sampling
+	const boulderR = parseNumber(document.getElementById('boulder_r').value); 	// mean R for boulder
 	const boulderU = parseFloat(document.getElementById('boulder_u').value); 	// R uncertainty for boulder
 	const boulderV = parseFloat(document.getElementById('boulder_v').value); 	// calibration R for boulder
 
@@ -203,22 +277,34 @@ function calc() {
 		errors: parseFloat(error[i].toFixed(sf))
 	}));
 
-	// convert to JSON and return
-	return JSON.stringify(outputs);
+	return outputs;
 }
 
 /**
  * This is the listener for the calulate button
  */
 function runAnalysis(){
-	
-	// first, only submit if form passes validation
-	if (validateForm()){
-		
-		// run calculation and load data into session cookie
-		document.cookie = "data=" + calc();
 
-		// move to results page
-		location.href='results.html';
+	// first, only submit if form passes validation
+	if (!validateForm()) return;
+
+	// run calculation
+	const outputs = calc();
+
+	// warn about suspicious (but valid) results and let the user decide whether to continue
+	const warnings = getWarnings(outputs, parseInt(document.getElementById('region').value));
+	if (warnings.length > 0 && !confirm("Warning:\n\n- " + warnings.join("\n\n- ") + "\n\nDo you want to continue to the results anyway?")) {
+		return;
 	}
+
+	// store results for the results page (sessionStorage holds ~5MB; a cookie only holds ~4KB)
+	try {
+		sessionStorage.setItem('data', JSON.stringify(outputs));
+	} catch (e) {
+		alert("Sorry, the results could not be stored by your browser (" + e.message + "). If you are using private browsing, please try a normal window.");
+		return;
+	}
+
+	// move to results page
+	location.href='results.html';
 }

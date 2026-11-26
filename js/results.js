@@ -7,33 +7,42 @@ function populateReference(){
 }
 
 /**
- * Get a data from a specified cookie entry
+ * Display a message in place of the results table
  */
-function getCookie(name) {
-    const cookies = document.cookie.split(';');
-    for (let i = 0; i < cookies.length; i++) {
-        let cookie = cookies[i].trim();
-        if (cookie.startsWith(name + '=')) {
-            return decodeURIComponent(cookie.substring(name.length + 1));
-        }
-    }
-    return null;
+function showNoResults(message) {
+    const tableBody = document.getElementById('data-table-body');
+    tableBody.innerHTML = '';
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 7;
+    td.textContent = message;
+    tr.appendChild(td);
+    tableBody.appendChild(tr);
 }
 
 /**
- * write data exported from cookie into the results table
+ * write data stored by the calculator page into the results table
  */
 function populateTableAndChart() {
 
-    // get the 'data' entry from the session cookie
-    const cookieData = getCookie('data');
-    if (!cookieData) return;
+    // get the 'data' entry from session storage
+    let storedData = null;
+    try {
+        storedData = sessionStorage.getItem('data');
+    } catch (e) {
+        console.error('Error reading session storage:', e);
+    }
+    if (!storedData) {
+        showNoResults('No results found. Please return to the home page and run the calculation.');
+        return;
+    }
 
     let outputs;
     try {
-        outputs = JSON.parse(cookieData);
+        outputs = JSON.parse(storedData);
     } catch (e) {
-        console.error('Error parsing cookie data:', e);
+        console.error('Error parsing stored data:', e);
+        showNoResults('The stored results could not be read. Please return to the home page and run the calculation again.');
         return;
     }
 

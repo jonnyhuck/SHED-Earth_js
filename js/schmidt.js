@@ -1,19 +1,49 @@
 
 /**
+ * Strictly parse a number from a string
+ *  - returns NaN for empty / whitespace-only strings (unlike Number() and isNaN(), which treat them as 0)
+ *  - returns NaN for partially numeric strings such as "47abc" (unlike parseFloat(), which returns 47)
+ *  - accepts a comma as the decimal separator (e.g. "47,5"), as produced by many European spreadsheets
+ */
+function parseNumber(value) {
+    if (value === undefined || value === null) return NaN;
+    let s = String(value).trim();
+    if (/^[-+]?\d*,\d+$/.test(s)) s = s.replace(',', '.');
+    if (!/^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(s)) return NaN;
+    return Number(s);
+}
+
+/**
+ * Split the pasted tab-delimited text into rows of trimmed cell strings
+ *  - handles Windows (\r\n), Unix (\n) and old Mac (\r) line endings
+ *  - removes trailing empty cells (spreadsheets pad shorter rows with tabs)
+ *  - removes blank lines (e.g. the trailing newline when copying from Excel)
+ */
+function splitInputRows(input) {
+    return input
+        .split(/\r\n|\r|\n/)
+        .map(line => {
+            const cells = line.split('\t').map(c => c.trim());
+            while (cells.length && cells[cells.length - 1] === '') cells.pop();
+            return cells;
+        })
+        .filter(cells => cells.length > 0);
+}
+
+/**
  * read input data into arrays
  */
 function parseInputTable(input) {
 
     const names = [], lats = [], lngs = [], rValues = [];
-    
-    input.split('\n').forEach(line => {
-        let data = line.trim().split('\t');
-        names.push(data.shift());
-        lats.push(parseFloat(data.shift()));
-        lngs.push(parseFloat(data.shift()));
-        rValues.push(data.map(Number));
+
+    splitInputRows(input).forEach(cells => {
+        names.push(cells[0]);
+        lats.push(parseNumber(cells[1]));
+        lngs.push(parseNumber(cells[2]));
+        rValues.push(cells.slice(3).map(parseNumber));
     });
-    
+
     return { names, lats, lngs, rValues };
 }
 
