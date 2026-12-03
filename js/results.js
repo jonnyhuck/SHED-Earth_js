@@ -67,8 +67,13 @@ function populateTableAndChart() {
         tableBody.appendChild(tr);
     });
     
-    // plot the chart
-    plotChart(outputs)
+    // plot the chart, and re-plot it if the window size changes (so that it stays matched to the table width)
+    plotChart(outputs);
+    let resizeTimer;
+    window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => plotChart(outputs), 150);
+    });
 }
 
 /**
@@ -80,26 +85,38 @@ function onload(){
 }
 
 
+// Chart sizing
+const CHART_MIN_WIDTH = 600;        // width used for small datasets (if the table is at least this wide)
+const CHART_PX_PER_SAMPLE = 25;     // horizontal space wanted per sample before the chart starts to widen
+const CHART_PX_PER_LABEL = 30;      // minimum horizontal space per x-axis label
+
 /**
  * Plot chart using D3
  */
 function plotChart(outputs) {
-    // Extract age and error data
-    const ages = outputs.map(row => parseFloat(row.age.toFixed(1)));
-    const errors = outputs.map(row => parseFloat(row.errors.toFixed(1)));
 
-    if (ages.length === 0 || errors.length === 0) {
+    // keep each sample's position in the table (1-based), then drop any without a valid age / error
+    const points = outputs
+        .map((row, i) => ({ ...row, order: i + 1 }))
+        .filter(row => Number.isFinite(row.age) && Number.isFinite(row.errors));
+
+    if (points.length === 0) {
         console.error('Error: Missing age or error data.');
         return;
     }
 
-    // Calculate ymax (5 * ceil((max(ages) + max(errors)) / 5))
-    let maxAge = Math.max(...ages);
-    let maxError = Math.max(...errors);
-    let ymax = 5 * Math.ceil((maxAge + maxError) / 5);
+    // y-axis runs from 0 (or below, if any ages are negative) to the largest age + error, rounded out to a multiple of 5
+    const ymax = Math.max(5, 5 * Math.ceil(d3.max(points, d => d.age + d.errors) / 5));
+    const ymin = Math.min(0, 5 * Math.floor(d3.min(points, d => d.age - d.errors) / 5));
 
-    // Set up chart dimensions
-    const width = 600, height = 600, margin = { top: 40, right: 30, bottom: 50, left: 60 };
+    // Set up chart dimensions: widen the chart for larger datasets, up to the width of the results table
+    //  (or of the page column, if that is narrower - on small screens the table can overflow it)
+    const margin = { top: 40, right: 30, bottom: 50, left: 60 };
+    const table = document.getElementById('data-table-body').closest('table');
+    const maxWidth = Math.min(table.getBoundingClientRect().width, table.parentElement.clientWidth);
+    const wantedWidth = Math.max(CHART_MIN_WIDTH, margin.left + margin.right + (outputs.length + 1) * CHART_PX_PER_SAMPLE);
+    const width = Math.floor(maxWidth > 0 ? Math.min(wantedWidth, maxWidth) : CHART_MIN_WIDTH);
+    const height = 600;
     const chartWidth = width - margin.left - margin.right;
     const chartHeight = height - margin.top - margin.bottom;
 
@@ -115,16 +132,22 @@ function plotChart(outputs) {
 
     // Define scales (X-axis starts at 1 instead of 0)
     const xScale = d3.scaleLinear()
-        .domain([0, ages.length+1])  // Start at 1
+        .domain([0, outputs.length + 1])  // Start at 1
         .range([0, chartWidth]);
 
     const yScale = d3.scaleLinear()
-        .domain([0, ymax])
+        .domain([ymin, ymax])
         .range([chartHeight, 0]);
 
-    // Define axes
-    const xAxis = d3.axisBottom(xScale).ticks(ages.length+1).tickFormat(d3.format("d"));
+    // Define axes: limit the number of x-axis labels to what fits, and only label whole sample numbers
+    const maxLabels = Math.max(2, Math.floor(chartWidth / CHART_PX_PER_LABEL));
+    const xTicks = xScale.ticks(Math.min(outputs.length + 1, maxLabels)).filter(Number.isInteger);
+    const xAxis = d3.axisBottom(xScale).tickValues(xTicks).tickFormat(d3.format("d"));
     const yAxis = d3.axisLeft(yScale);
+
+    // shrink the points when they are close together
+    const spacing = chartWidth / (outputs.length + 1);
+    const radius = Math.max(1.5, Math.min(4, spacing / 3));
 
     // Add axes to the SVG
     svg.append("g")
@@ -158,11 +181,11 @@ function plotChart(outputs) {
 
     // Plot error bars
     svg.selectAll(".error-bar")
-        .data(outputs)
+        .data(points)
         .enter()
         .append("line")
-        .attr("x1", (_, i) => xScale(i + 1))  // Adjust index to start from 1
-        .attr("x2", (_, i) => xScale(i + 1))
+        .attr("x1", d => xScale(d.order))
+        .attr("x2", d => xScale(d.order))
         .attr("y1", d => yScale(d.age - d.errors))
         .attr("y2", d => yScale(d.age + d.errors))
         .attr("stroke", "black")
@@ -170,11 +193,11 @@ function plotChart(outputs) {
 
     // Plot age points
     svg.selectAll(".age-point")
-        .data(outputs)
+        .data(points)
         .enter()
         .append("circle")
-        .attr("cx", (_, i) => xScale(i + 1))  // Adjust index to start from 1
+        .attr("cx", d => xScale(d.order))
         .attr("cy", d => yScale(d.age))
-        .attr("r", 4)
+        .attr("r", radius)
         .attr("fill", "black");
 }
